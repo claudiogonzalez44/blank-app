@@ -1,0 +1,4 @@
+{
+  "scriptId": "1FdUXOt9lveZqrSTTfx7a6F5rUm0MP6UFeLigs7ahN7w5bkeT-mWIjDOD",
+  "rootDir": "./src"
+}

@@ -1,0 +1,1137 @@
+<script>
+  let DB = { 
+    asigs: [], 
+    alumnos: [], 
+    alumnosGestion: [],
+    rut: "", 
+    nom: "", 
+    asigSel: "", 
+    modo: "alumno", 
+    bloqueado: false, 
+    lastActivity: Date.now(), 
+    cursosLocal: [],
+    filtroMatricula: "todos",
+    sortableInstance: null,
+    txtPlaceholder: "FAVOR PRIMERO SELECCIONAR LA OPCIÓN EN EL MENÚ DE PESTAÑAS A LA IZQUIERDA",
+    rol: "",
+    modulos: []
+  };
+
+  const MODULOS_ADMIN_ONLY = ["usuarios", "diseno", "cursos", "gestionAlumnos"];
+  const MODULOS_PROFESOR = [
+    { id: "alumno",      label: "Alumno/a (ingreso de notas)" },
+    { id: "asignatura", label: "Asignaturas (ingreso de notas)" },
+    { id: "consolidado",label: "Acta Consolidada" },
+    { id: "ranking",    label: "Cuadro de Honor" },
+    { id: "estadisticas",label: "Rendimiento / Estadísticas" }
+  ];
+
+  function _mapBtnId(m) {
+    const map = { alumno:'alu', asignatura:'asi', consolidado:'con', ranking:'ran', estadisticas:'est', usuarios:'usr', diseno:'dis', cursos:'cur', gestionAlumnos:'gal' };
+    return map[m] || m.substring(0,3);
+  }
+
+  function aplicarPermisosUI() {
+    const esAdmin = DB.rol === 'admin';
+    MODULOS_ADMIN_ONLY.forEach(m => {
+      const btn = document.getElementById('m-' + _mapBtnId(m));
+      if (btn) btn.style.display = esAdmin ? '' : 'none';
+    });
+    if (!esAdmin) {
+      MODULOS_PROFESOR.forEach(m => {
+        const btn = document.getElementById('m-' + _mapBtnId(m.id));
+        if (btn) btn.style.display = DB.modulos.includes(m.id) ? '' : 'none';
+      });
+    }
+    const btnLock = document.getElementById('btn-lock');
+    if (btnLock) btnLock.style.display = esAdmin ? '' : 'none';
+  }
+
+  const MAX_INACTIVITY_MS = 15 * 60 * 1000;
+  function resetInactivity() { 
+    DB.lastActivity = Date.now();
+  }
+
+  ['mousemove', 'keydown', 'click', 'scroll'].forEach(evt => {
+    document.addEventListener(evt, resetInactivity);
+  });
+  
+  setInterval(() => { 
+    if (document.getElementById('login-overlay').style.display === 'none' && Date.now() - DB.lastActivity > MAX_INACTIVITY_MS) { 
+      alert("Sesión expirada."); 
+      doLogout(); 
+    } 
+  }, 30000);
+  
+  window.onload = () => { 
+    if(typeof google !== 'undefined' && google.charts) {
+      google.charts.load('current', {packages: ['corechart', 'bar']}); 
+    }
+    checkSession(); 
+  };
+  
+  function checkSession() {
+    try {
+      const ses = localStorage.getItem("atenas_session");
+      const name = localStorage.getItem("atenas_username"); 
+      const time = localStorage.getItem("atenas_logintime");
+      if(ses && name && time && (Date.now() - parseInt(time) < MAX_INACTIVITY_MS)) {
+        DB.rol = localStorage.getItem("atenas_rol") || "admin";
+        DB.modulos = JSON.parse(localStorage.getItem("atenas_modulos") || "[]");
+        document.getElementById('login-overlay').style.display = 'none';
+        document.getElementById('logged-user-label').innerHTML = `<i class="fa-solid fa-user me-1"></i> ${name}`;
+        iniciarAplicacionBase();
+      } else {
+        doLogout();
+      }
+    } catch(e) { 
+      doLogout();
+    }
+  }
+
+  function doLogin() {
+    const u = document.getElementById("login-user").value; 
+    const p = document.getElementById("login-pass").value;
+    const err = document.getElementById("login-err"); 
+    const btn = document.getElementById("btn-do-login");
+    
+    if(!u || !p) { 
+      err.innerText = "Complete ambos campos";
+      err.classList.remove('d-none'); 
+      return; 
+    }
+    
+    btn.disabled = true; 
+    btn.innerText = "Autenticando..."; 
+    err.classList.add('d-none');
+    google.script.run.withSuccessHandler(res => {
+      btn.disabled = false; 
+      btn.innerText = "Iniciar Sesión";
+      if(res.exito) {
+        DB.rol = res.rol || "admin";
+        DB.modulos = res.modulos || [];
+        localStorage.setItem("atenas_session", "valid"); 
+        localStorage.setItem("atenas_username", res.nombre); 
+        localStorage.setItem("atenas_logintime", Date.now());
+        localStorage.setItem("atenas_rol", DB.rol);
+        localStorage.setItem("atenas_modulos", JSON.stringify(DB.modulos));
+  
+        document.getElementById('login-overlay').style.display = 'none'; 
+        document.getElementById('logged-user-label').innerHTML = `<i class="fa-solid fa-user me-1"></i> ${res.nombre}`;
+        iniciarAplicacionBase();
+      } else { 
+        err.innerText = res.mensaje; 
+        err.classList.remove('d-none'); 
+      }
+    }).authLogin(u, p);
+  }
+
+  function doLogout() { 
+    try { localStorage.clear(); } catch(e) {} 
+    document.getElementById('login-overlay').style.display = 'flex'; 
+    document.getElementById("login-pass").value = "";
+  }
+
+  function clearStorageAndReload() { 
+    try { localStorage.clear(); } catch(e) {} 
+    window.location.reload();
+  }
+
+  function fillS(id, l) { 
+    document.getElementById(id).innerHTML = l.map(i => `<option value="${i}">${i}</option>`).join('');
+  }
+
+  function iniciarAplicacionBase() {
+    google.script.run.withSuccessHandler(res => {
+      fillS("cur", res.cursos); 
+      fillS("sem", res.semestres); 
+      DB.asigs = res.asignaturas;
+      DB.cursosLocal = res.cursos;
+      
+      document.getElementById("list-asig").innerHTML = DB.asigs.map(a => 
+        `<button id="btn-asig-${a.replace(/\s+/g, '')}" onclick="selAsig('${a}', this)" class="student-item">
+          <i class="fa-solid fa-book-bookmark me-2 opacity-50"></i>${a}
+        </button>`
+      ).join('');
+      
+      aplicarEstiloCabeceraBase();
+      aplicarPermisosUI();
+      try { 
+        if(localStorage.getItem("atenas_modo")) DB.modo = localStorage.getItem("atenas_modo"); 
+      } catch(e) {}
+      if (DB.rol !== 'admin' && MODULOS_ADMIN_ONLY.includes(DB.modo)) DB.modo = 'alumno';
+      if (DB.rol !== 'admin' && !DB.modulos.includes(DB.modo)) {
+        DB.modo = DB.modulos[0] || 'alumno';
+      }
+      verificarEstadoBloqueo(); 
+      switchMode(DB.modo);
+    }).getConfigInicial();
+  }
+
+  function changeSemestre() {
+    try { localStorage.setItem("atenas_semestre", document.getElementById("sem").value); } catch(e) {}
+    verificarEstadoBloqueo();
+    if(DB.modo === 'alumno' && DB.rut) selAl(DB.rut, DB.nom);
+    else if(DB.modo === 'asignatura' && DB.asigSel) selAsig(DB.asigSel, document.getElementById(`btn-asig-${DB.asigSel.replace(/\s+/g, '')}`));
+    else if(DB.modo === 'ranking') cargarRanking();
+    else if(DB.modo === 'estadisticas') cargarEstadisticas();
+    else if(DB.modo === 'consolidado') cargarConsolidadoCurso();
+  }
+
+  function switchMode(m) {
+    DB.modo = m;
+    try { localStorage.setItem("atenas_modo", m); } catch(e) {}
+    
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    let codeKey = m.substring(0,3);
+    if(m === 'diseno') codeKey = 'dis';
+    if(m === 'cursos') codeKey = 'cur'; 
+    if(m === 'gestionAlumnos') codeKey = 'gal';
+    const btnAct = document.getElementById("m-" + codeKey);
+    if(btnAct) btnAct.classList.add('active');
+    
+    document.getElementById("headerAl").classList.add("d-none"); 
+    document.getElementById("wrapper-pdf-btn").innerHTML = "";
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="text-center py-5 text-muted">
+        <i class="fa-solid fa-mouse-pointer fa-3x mb-3 opacity-25"></i>
+        <p class="fw-bold" id="placeholder-text-element">${DB.txtPlaceholder}</p>
+      </div>`;
+    const btnSave = document.getElementById("btn-save-main"); 
+    if(btnSave) { 
+      btnSave.style.display = (m === 'alumno' || m === 'asignatura') && !DB.bloqueado ? 'block' : 'none'; 
+    }
+    
+    if(m === 'usuarios' || m === 'diseno' || m === 'cursos' || m === 'gestionAlumnos') { 
+      if(m !== 'gestionAlumnos') document.getElementById("side-filters").style.display = 'none';
+    } else { 
+      document.getElementById("side-filters").style.display = 'block';
+    }
+
+    if(m === 'alumno') {
+      document.getElementById("panel-lista-alumnos").classList.remove('d-none'); 
+      document.getElementById("panel-lista-asignaturas").classList.add('d-none');
+      loadSt(false);
+    } else if (m === 'asignatura') {
+      document.getElementById("panel-lista-alumnos").classList.add('d-none'); 
+      document.getElementById("panel-lista-asignaturas").classList.remove('d-none');
+      loadSt(false);
+    } else if (m === 'consolidado') {
+      cargarConsolidadoCurso();
+    } else if (m === 'ranking') {
+      cargarRanking();
+    } else if (m === 'estadisticas') {
+      cargarEstadisticas();
+    } else if (m === 'usuarios') {
+      cargarUsuariosCRUD();
+    } else if (m === 'diseno') {
+      cargarPanelDisenoEncabezado();
+    } else if (m === 'cursos') {
+      cargarModuloCursos();
+    } else if (m === 'gestionAlumnos') {
+      document.getElementById("side-filters").style.display = 'block';
+      document.getElementById("panel-lista-alumnos").classList.add('d-none');
+      document.getElementById("panel-lista-asignaturas").classList.add('d-none');
+      cargarModuloGestionAlumnos();
+    }
+  }
+
+  function loadSt(autoSelectFirst) {
+    const curso = document.getElementById("cur").value;
+    if(!curso) return;
+    if (DB.modo === 'gestionAlumnos') {
+      const selectCentro = document.getElementById("select-curso-gestion");
+      if (selectCentro) selectCentro.value = curso;
+      cargarDatosMatricula(curso);
+      return; 
+    }
+
+    document.getElementById("st").innerText = "Cargando alumnos...";
+    google.script.run.withSuccessHandler(res => {
+      if (res.error) { alert("⚠️ ALERTA: " + res.mensaje); return; }
+      DB.alumnos = res.lista || []; 
+      document.getElementById("count").innerText = DB.alumnos.length;
+      document.getElementById("list").innerHTML = DB.alumnos.map(al => 
+        `<div class="student-item" id="al-${al.rut}" data-rut="${al.rut}" onclick="selAl('${al.rut}', '${al.nombre}')">
+           <i class="fa-solid fa-grip-vertical text-muted me-2" style="cursor: grab;"></i>
+           <i class="fa-solid fa-user me-2 opacity-50"></i>
+           <span>${al.nombre}</span>
+         </div>`
+      ).join('');
+      
+      document.getElementById("st").innerText = "En línea";
+
+      if(typeof Sortable !== 'undefined') {
+        if (DB.sortableInstance) DB.sortableInstance.destroy();
+        DB.sortableInstance = new Sortable(document.getElementById('list'), {
+          animation: 150,
+          handle: '.fa-grip-vertical',
+          onEnd: function () {
+            const cursoActual = document.getElementById("cur").value;
+            let nuevoOrden = [];
+            document.querySelectorAll('#list .student-item').forEach(el => {
+              nuevoOrden.push(String(el.getAttribute('data-rut')));
+            });
+            document.getElementById("st").innerText = "Guardando orden...";
+            google.script.run.withSuccessHandler(() => {
+              document.getElementById("st").innerText = "Orden guardado";
+            }).guardarOrdenAlumnos(cursoActual, nuevoOrden);
+          }
+        });
+      }
+
+      google.script.run.withSuccessHandler(r => {
+        if(r && r.exito) {
+          const profInput = document.getElementById("prof-jefe-input");
+          if(profInput) profInput.value = r.profesor;
+        }
+      }).obtenerProfesorJefe(curso);
+
+      if(autoSelectFirst && DB.alumnos.length > 0 && DB.modo === 'alumno') {
+        selAl(DB.alumnos[0].rut, DB.alumnos[0].nombre);
+      }
+    }).obtenerAlumnosPorCurso(curso);
+  }
+
+  function selAl(rut, nom) {
+    DB.rut = rut; DB.nom = nom;
+    document.querySelectorAll('#list .student-item').forEach(e => e.classList.remove('active'));
+    const el = document.getElementById("al-" + rut); if(el) el.classList.add('active');
+    
+    document.getElementById("nAl").innerText = nom;
+    document.getElementById("subAl").innerText = "RUT: " + rut + " | " + document.getElementById("cur").value;
+    document.getElementById("headerAl").classList.remove("d-none"); 
+    document.getElementById("promedio-general-badge").classList.remove("d-none");
+    document.getElementById("wrapper-pdf-btn").innerHTML = `
+      <button class="btn-pdf" onclick="imprimirPdfAlumno('${rut}','${nom}')">
+        <i class="fa-solid fa-file-pdf me-1"></i> PDF ALUMNO
+      </button>
+    `;
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="text-center py-5 text-muted">
+        <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+        <p>Extrayendo registro...</p>
+      </div>`;
+    google.script.run.withSuccessHandler(notas => {
+      let html = `<table class="table-matrix">
+        <thead>
+          <tr>
+            <th width="24%">Asignatura</th>
+            <th width="33%">Procesos (60%)</th>
+            <th width="10%">Prom. P</th>
+            <th width="33%">Sumativas (40%)</th>
+            <th width="10%">Prom. S</th>
+            <th width="10%">Final</th>
+          </tr>
+        </thead>
+        <tbody>`;
+        
+      DB.asigs.forEach(asig => {
+        const n = notas[asig] || { procesos: Array(7).fill(""), sumativas: Array(7).fill(""), promP_c: "", promS_c: "", final_c: "" };
+        let inputsP = ""; for(let i=0; i<7; i++) inputsP += `<input type="text" class="input-n p-cell" data-tipo="p" data-idx="${i}" value="${n.procesos[i]}" oninput="valN(this)">`;
+        let inputsS = ""; for(let i=0; i<7; i++) inputsS += `<input type="text" class="input-n s-cell" data-tipo="s" data-idx="${i}" value="${n.sumativas[i]}" oninput="valN(this)">`;
+        
+        let asigId = asig.replace(/\s+/g, '');
+        html += `
+          <tr id="row-${asigId}">
+            <td>
+              <div class="asig-name" style="text-align:left;">${asig}</div>
+            </td>
+            <td><div class="cell-inputs">${inputsP}</div></td>
+            <td class="text-center"><div class="prom-final p-prom" id="pp-${asigId}">${n.promP_c}</div></td>
+            <td><div class="cell-inputs">${inputsS}</div></td>
+            <td class="text-center"><div class="prom-final s-prom" id="ps-${asigId}">${n.promS_c}</div></td>
+            <td class="text-center"><div class="prom-final fi-val" id="pf-${asigId}" style="background:#f1f5f9; font-weight:900;">${n.final_c}</div></td>
+          </tr>
+        `;
+      });
+      html += `</tbody></table>`;
+      document.getElementById("matrix-container").innerHTML = html;
+      colorearMatriz(); 
+      aplicarBloqueoVisual();
+      calcularYMostrarPromedioGeneralAlumno();
+    }).obtenerNotasExistentes(rut, document.getElementById("sem").value);
+  }
+
+  function selAsig(asig, btn) {
+    DB.asigSel = asig;
+    document.querySelectorAll('#list-asig .student-item').forEach(e => e.classList.remove('active'));
+    if(btn) btn.classList.add('active');
+    const curso = document.getElementById("cur").value; 
+    const sem = document.getElementById("sem").value;
+    document.getElementById("nAl").innerText = asig; 
+    document.getElementById("subAl").innerText = curso + " | " + sem;
+    document.getElementById("headerAl").classList.remove("d-none"); 
+    document.getElementById("promedio-general-badge").classList.add("d-none");
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="text-center py-5 text-muted">
+        <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+        <p>Cargando alumnos...</p>
+      </div>`;
+    google.script.run.withSuccessHandler(notas => {
+      let html = `<table class="table-matrix">
+        <thead>
+          <tr>
+            <th width="24%">Estudiante</th>
+            <th width="33%">Procesos (60%)</th>
+            <th width="10%">Prom. P</th>
+            <th width="33%">Sumativas (40%)</th>
+            <th width="10%">Prom. S</th>
+            <th width="10%">Final</th>
+          </tr>
+        </thead>
+        <tbody>`;
+      DB.alumnos.forEach(al => {
+        const n = notas[al.rut] || { procesos: Array(7).fill(""), sumativas: Array(7).fill(""), promP_c: "", promS_c: "", final_c: "" };
+        let inputsP = ""; for(let i=0; i<7; i++) inputsP += `<input type="text" class="input-n p-cell" data-tipo="p" data-idx="${i}" value="${n.procesos[i]}" oninput="valN(this)">`;
+        let inputsS = ""; for(let i=0; i<7; i++) inputsS += `<input type="text" class="input-n s-cell" data-tipo="s" data-idx="${i}" value="${n.sumativas[i]}" oninput="valN(this)">`;
+        html += `
+          <tr data-rut="${al.rut}" id="row-${al.rut}">
+            <td>
+              <div class="asig-name" style="text-align:left;">${al.nombre}</div>
+              <small class="text-muted" style="font-size:0.7rem; text-align:left; display:block;">${al.rut}</small>
+            </td>
+            <td><div class="cell-inputs">${inputsP}</div></td>
+            <td class="text-center"><div class="prom-final p-prom" id="pp-${al.rut}">${n.promP_c}</div></td>
+            <td><div class="cell-inputs">${inputsS}</div></td>
+            <td class="text-center"><div class="prom-final s-prom" id="ps-${al.rut}">${n.promS_c}</div></td>
+            <td class="text-center"><div class="prom-final fi-val" id="pf-${al.rut}" style="background:#f1f5f9; font-weight:900;">${n.final_c}</div></td>
+          </tr>
+        `;
+      });
+      html += `</tbody></table>`;
+      document.getElementById("matrix-container").innerHTML = html;
+      colorearMatriz();
+      aplicarBloqueoVisual();
+    }).obtenerNotasPorAsignatura(curso, sem, asig);
+  }
+
+  function valN(input) {
+    let v = input.value.trim().replace('.', ',');
+    if(!v) { 
+      input.value = ""; 
+      recPromFil(); 
+      colorearMatriz(); 
+      return; 
+    }
+    if(/^\d\d$/.test(v)) { v = v.substring(0,1) + "," + v.substring(1,2); }
+    if (/^[2-7],?$/.test(v)) {
+      input.value = v; 
+      recPromFil(); 
+      colorearMatriz();
+      if(DB.modo === 'alumno') calcularYMostrarPromedioGeneralAlumno();
+      return;
+    }
+    const num = parseFloat(v.replace(',', '.'));
+    if(isNaN(num) || num < 2.0 || num > 7.0) {
+      input.value = "";
+      const t = document.getElementById("nota-toast");
+      if(t) {
+        t.style.display = "flex";
+        setTimeout(() => { t.style.display = "none"; }, 4000);
+      }
+    } else {
+      input.value = v;
+    }
+    recPromFil();
+    colorearMatriz();
+    if(DB.modo === 'alumno') calcularYMostrarPromedioGeneralAlumno();
+  }
+
+  function recPromFil() {
+    document.querySelectorAll('.table-matrix tbody tr').forEach(tr => {
+      const calc = (cl) => {
+        let sum=0, c=0;
+        tr.querySelectorAll('.'+cl).forEach(i => {
+          let v = parseFloat(i.value.replace(',','.'));
+          if(!isNaN(v) && v>=2 && v<=7) {sum+=v; c++;}
+        });
+        return c>0 ? (sum/c) : null;
+      };
+      let pp = calc('p-cell'); let ps = calc('s-cell');
+      tr.querySelector('.p-prom').innerText = pp ? pp.toFixed(1).replace('.', ',') : "";
+      tr.querySelector('.s-prom').innerText = ps ? ps.toFixed(1).replace('.', ',') : "";
+      let fi = "";
+      if(pp !== null && ps !== null) fi = (pp*0.6 + ps*0.4).toFixed(1);
+      else if(pp !== null) fi = pp.toFixed(1);
+      else if(ps !== null) fi = ps.toFixed(1);
+      tr.querySelector('.fi-val').innerText = fi ? fi.replace('.', ',') : "";
+    });
+  }
+
+  function colorearMatriz() {
+    document.querySelectorAll('.prom-final').forEach(el => {
+      let val = parseFloat(el.innerText.replace(',', '.'));
+      if(isNaN(val)) el.style.color = "#64748b";
+      else if(val < 4.0) el.style.color = "#dc2626";
+      else el.style.color = "#16a34a";
+    });
+  }
+
+  function calcularYMostrarPromedioGeneralAlumno() {
+    let suma = 0, cant = 0;
+    document.querySelectorAll('.fi-val').forEach(div => {
+      const val = parseFloat(div.innerText.replace(',', '.'));
+      if(!isNaN(val) && val > 0) { suma += val; cant++; }
+    });
+    const badge = document.getElementById("promedio-general-badge");
+    if(badge) {
+      if(cant > 0) {
+        const gen = (suma / cant).toFixed(1);
+        badge.innerText = "Promedio General: " + gen.replace('.', ',');
+        badge.className = "badge ms-3 fs-6 " + (parseFloat(gen) < 4.0 ? "bg-danger" : "bg-success");
+        badge.classList.remove("d-none");
+      } else {
+        badge.classList.add("d-none");
+      }
+    }
+  }
+
+  function save() {
+    const curso = document.getElementById("cur").value;
+    const semestre = document.getElementById("sem").value;
+    if(!curso || !semestre) return;
+    
+    document.getElementById("st").innerText = "Guardando...";
+    const payload = { cambios: [] };
+    
+    document.querySelectorAll('.table-matrix tbody tr').forEach((tr, i) => {
+      let rutVal = "", nomVal = "", asigVal = "";
+      
+      if(DB.modo === 'alumno') {
+        rutVal = DB.rut;
+        nomVal = DB.nom;
+        asigVal = DB.asigs[i];
+      } else {
+        rutVal = tr.getAttribute("data-rut");
+        nomVal = tr.querySelector('.asig-name').innerText;
+        asigVal = DB.asigSel;
+      }
+      
+      let pC = tr.querySelectorAll('.p-cell');
+      let sC = tr.querySelectorAll('.s-cell');
+      
+      payload.cambios.push({
+        rut: rutVal,
+        nombre: nomVal,
+        curso: curso,
+        semestre: semestre,
+        asignatura: asigVal,
+        n: [
+          pC[0].value, pC[1].value, pC[2].value, pC[3].value, pC[4].value, pC[5].value, pC[6].value,
+          sC[0].value, sC[1].value, sC[2].value, sC[3].value, sC[4].value, sC[5].value, sC[6].value
+        ],
+        promP: tr.querySelector('.p-prom').innerText,
+        promS: tr.querySelector('.s-prom').innerText,
+        final: tr.querySelector('.fi-val').innerText
+      });
+    });
+    
+    const btnSave = document.getElementById("btn-save-main");
+    if(btnSave) {
+      btnSave.disabled = true;
+      btnSave.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-2"></i>Guardando...';
+    }
+
+    google.script.run.withSuccessHandler(res => {
+      if(btnSave) {
+        btnSave.disabled = false;
+        btnSave.innerHTML = '<i class="fa-solid fa-floppy-disk me-2"></i>Guardar Notas';
+      }
+      if(res.exito) {
+        document.getElementById("st").innerText = "Guardado correcto";
+        const t = document.getElementById("nota-toast");
+        if(t) {
+          t.style.display = "flex";
+          setTimeout(() => { t.style.display = "none"; }, 3000);
+        }
+      } else {
+        document.getElementById("st").innerText = "Error";
+        alert("Error al guardar: " + res.mensaje);
+      }
+    }).guardarNotasMasivo(payload);
+  }
+
+  function aplicarBloqueoVisual() {
+    const isLocked = DB.bloqueado;
+    document.querySelectorAll('.input-n').forEach(i => {
+      i.disabled = isLocked;
+    });
+    const btnSave = document.getElementById("btn-save-main");
+    if(btnSave) btnSave.style.display = isLocked ? 'none' : 'block';
+  }
+
+  function verificarEstadoBloqueo() {
+    const s = document.getElementById("sem").value;
+    google.script.run.withSuccessHandler(res => {
+      DB.bloqueado = res.bloqueado;
+      const bLock = document.getElementById("btn-lock");
+      if(bLock) {
+        if(DB.bloqueado) {
+          bLock.classList.remove('btn-outline-light');
+          bLock.classList.add('btn-warning');
+          bLock.innerHTML = `<i class="fa-solid fa-lock me-1"></i> Semestre Bloqueado`;
+        } else {
+          bLock.classList.remove('btn-warning');
+          bLock.classList.add('btn-outline-light');
+          bLock.innerHTML = `<i class="fa-solid fa-lock-open me-1"></i> Bloquear Semestre`;
+        }
+      }
+      aplicarBloqueoVisual();
+    }).obtenerEstadoBloqueo(s);
+  }
+
+  function toggleLockSemestre() {
+    const s = document.getElementById("sem").value;
+    google.script.run.withSuccessHandler(res => {
+      DB.bloqueado = res.bloqueado;
+      verificarEstadoBloqueo();
+    }).toggleBloqueo(s);
+  }
+
+  function cargarConsolidadoCurso() {
+    const c = document.getElementById("cur").value; 
+    const s = document.getElementById("sem").value;
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="text-center py-5 text-muted">
+        <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+        <p>Generando acta consolidada...</p>
+      </div>`;
+      
+    google.script.run.withSuccessHandler(res => {
+      if(!res.exito) { alert("Error: " + res.mensaje); return; }
+      
+      let html = `<table class="table-matrix">
+        <thead>
+          <tr>
+            <th width="15%">Alumno</th>`;
+      res.asignaturas.forEach(a => html += `<th style="font-size:0.6rem;">${a}</th>`);
+      html += `</tr></thead><tbody>`;
+      
+      res.alumnos.forEach(al => {
+        html += `<tr><td style="font-size:0.75rem; font-weight:bold;">${al.nombre}</td>`;
+        res.asignaturas.forEach(a => {
+          let n = al.notas[a];
+          let color = "";
+          let val = parseFloat(n.replace(',', '.'));
+          if(!isNaN(val)) color = val < 4.0 ? "color:#dc2626;font-weight:bold;" : "color:#16a34a;";
+          html += `<td class="text-center" style="${color}">${n}</td>`;
+        });
+        html += `</tr>`;
+      });
+      html += `</tbody></table>`;
+      document.getElementById("matrix-container").innerHTML = html;
+    }).obtenerConsolidadoCurso(c, s);
+  }
+
+  function cargarRanking() {
+    const c = document.getElementById("cur").value; 
+    const s = document.getElementById("sem").value;
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="text-center py-5 text-muted">
+        <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+        <p>Calculando ranking...</p>
+      </div>`;
+    google.script.run.withSuccessHandler(res => {
+      if(!res.exito) return;
+      let html = `<table class="table-matrix" style="max-width:600px; margin:0 auto;">
+        <thead>
+          <tr>
+            <th width="15%">Posición</th>
+            <th>Alumno</th>
+            <th width="20%">Promedio</th>
+          </tr>
+        </thead><tbody>`;
+      res.ranking.forEach((r, idx) => {
+        let bg = idx===0 ? "background:#fef3c7;" : (idx===1 ? "background:#f1f5f9;" : (idx===2 ? "background:#ffedd5;" : ""));
+        let trofeo = idx===0 ? "🥇 " : (idx===1 ? "🥈 " : (idx===2 ? "🥉 " : ""));
+        html += `<tr style="${bg}">
+          <td class="text-center fw-bold fs-5">${trofeo} ${idx+1}°</td>
+          <td class="fw-bold fs-6">${r.nombre}</td>
+          <td class="text-center fw-bold fs-5 text-primary">${r.promedio.toFixed(1).replace('.',',')}</td>
+        </tr>`;
+      });
+      html += `</tbody></table>`;
+      document.getElementById("matrix-container").innerHTML = html;
+    }).obtenerRankingCurso(c, s);
+  }
+
+  function cargarEstadisticas() {
+    const c = document.getElementById("cur").value; 
+    const s = document.getElementById("sem").value;
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="text-center py-5 text-muted">
+        <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+        <p>Procesando estadísticas...</p>
+      </div>`;
+    google.script.run.withSuccessHandler(res => {
+      if(!res.exito) return;
+      let html = `<div class="row"><div class="col-md-12 mb-4"><div id="chart_div" style="width: 100%; height: 350px;"></div></div></div>
+        <table class="table-matrix">
+        <thead>
+          <tr>
+            <th>Asignatura</th>
+            <th>Rojos (< 4.0)</th>
+            <th>Azules (>= 4.0)</th>
+            <th>Promedio General</th>
+          </tr>
+        </thead><tbody>`;
+      
+      let chartData = [['Asignatura', 'Promedio']];
+      res.datos.forEach(d => {
+        chartData.push([d.asignatura, d.promedio]);
+        html += `<tr>
+          <td class="fw-bold">${d.asignatura}</td>
+          <td class="text-center text-danger fw-bold fs-5">${d.rojos}</td>
+          <td class="text-center text-success fw-bold fs-5">${d.azules}</td>
+          <td class="text-center text-primary fw-bold fs-5">${d.promedio > 0 ? d.promedio.toFixed(1).replace('.',',') : '-'}</td>
+        </tr>`;
+      });
+      html += `</tbody></table>`;
+      document.getElementById("matrix-container").innerHTML = html;
+      
+      google.charts.setOnLoadCallback(() => {
+        var data = google.visualization.arrayToDataTable(chartData);
+        var options = {
+          title: 'Promedio General por Asignatura',
+          vAxis: {minValue: 1, maxValue: 7},
+          colors: ['#1e3c72']
+        };
+        var chart = new google.visualization.ColumnChart(document.getElementById('chart_div'));
+        chart.draw(data, options);
+      });
+    }).obtenerEstadisticasCurso(c, s);
+  }
+
+  function cargarUsuariosCRUD() {
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="text-center py-5 text-muted">
+        <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+        <p>Cargando usuarios...</p>
+      </div>`;
+    google.script.run.withSuccessHandler(res => {
+      if(!res.exito) return;
+      let html = `
+      <div class="card p-3 shadow-sm mb-4">
+        <h5 class="fw-bold mb-3"><i class="fa-solid fa-user-plus me-2"></i>Nuevo/Editar Usuario</h5>
+        <input type="hidden" id="crud-old">
+        <div class="row g-2">
+          <div class="col-md-3">
+            <input type="text" id="crud-user" class="form-control form-control-sm" placeholder="Usuario (Login)">
+          </div>
+          <div class="col-md-3">
+            <input type="password" id="crud-pass" class="form-control form-control-sm" placeholder="Contraseña">
+          </div>
+          <div class="col-md-3">
+            <input type="text" id="crud-nombre" class="form-control form-control-sm" placeholder="Nombre completo">
+          </div>
+          <div class="col-md-3">
+            <select id="crud-rol" class="form-select form-select-sm" onchange="toggleModulosCheck()">
+              <option value="profesor">Profesor</option>
+              <option value="admin">Administrador</option>
+            </select>
+          </div>
+          <div class="col-md-10 mt-2" id="crud-modulos-wrapper">
+            <label class="small fw-bold text-muted mb-1">Módulos permitidos:</label>
+            <div class="d-flex flex-wrap gap-2">
+              ${MODULOS_PROFESOR.map(m => `
+                <div class="form-check form-check-inline">
+                  <input class="form-check-input chk-mod" type="checkbox" id="chk-${m.id}" value="${m.id}">
+                  <label class="form-check-label small" for="chk-${m.id}">${m.label}</label>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div class="col-md-2 mt-2 text-end align-self-end">
+            <button class="btn btn-primary btn-sm w-100 fw-bold" onclick="guardarUsuarioCRUD()">Guardar</button>
+          </div>
+        </div>
+      </div>
+      <table class="table-matrix">
+        <thead>
+          <tr>
+            <th>Usuario</th>
+            <th>Nombre</th>
+            <th>Rol</th>
+            <th>Acciones</th>
+          </tr>
+        </thead><tbody>`;
+      
+      res.lista.forEach(u => {
+        let isAdm = u.rol === 'admin';
+        let rolBadge = isAdm ? `<span class="badge bg-danger">Admin</span>` : `<span class="badge bg-info text-dark">Profesor</span>`;
+        let modStr = JSON.stringify(u.modulos).replace(/"/g, '&quot;');
+        html += `<tr>
+          <td class="fw-bold">${u.usuario}</td>
+          <td>${u.nombre}</td>
+          <td>${rolBadge}</td>
+          <td class="text-center">
+            <button class="btn btn-sm btn-outline-primary" onclick="editarUsuarioCRUD('${u.usuario}', '${u.nombre}', '${u.rol}', '${modStr}')"><i class="fa-solid fa-pen"></i></button>
+            <button class="btn btn-sm btn-outline-danger" onclick="eliminarUsuarioCRUD('${u.usuario}')"><i class="fa-solid fa-trash"></i></button>
+          </td>
+        </tr>`;
+      });
+      html += `</tbody></table>`;
+      document.getElementById("matrix-container").innerHTML = html;
+      toggleModulosCheck();
+    }).getUsuarios();
+  }
+
+  function toggleModulosCheck() {
+    const r = document.getElementById("crud-rol");
+    const w = document.getElementById("crud-modulos-wrapper");
+    if(r && w) w.style.display = r.value === 'admin' ? 'none' : 'block';
+  }
+
+  function editarUsuarioCRUD(u, nom, rol, modStr) {
+    document.getElementById("crud-old").value = u;
+    document.getElementById("crud-user").value = u;
+    document.getElementById("crud-pass").value = "";
+    document.getElementById("crud-nombre").value = nom;
+    document.getElementById("crud-rol").value = rol;
+    
+    document.querySelectorAll('.chk-mod').forEach(c => c.checked = false);
+    if(rol !== 'admin') {
+      try {
+        let mods = JSON.parse(modStr);
+        mods.forEach(m => {
+          let chk = document.getElementById('chk-'+m);
+          if(chk) chk.checked = true;
+        });
+      } catch(e){}
+    }
+    toggleModulosCheck();
+  }
+
+  function guardarUsuarioCRUD() {
+    const o = document.getElementById("crud-old").value;
+    const u = document.getElementById("crud-user").value;
+    const p = document.getElementById("crud-pass").value;
+    const n = document.getElementById("crud-nombre").value;
+    const r = document.getElementById("crud-rol").value;
+    
+    const mods = [];
+    if(r === 'profesor') {
+      document.querySelectorAll('.chk-mod:checked').forEach(c => mods.push(c.value));
+    }
+
+    if(!u || !n) return alert("Faltan datos");
+    document.getElementById("matrix-container").innerHTML = `<div class="text-center py-5 text-muted"><i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i><p>Guardando...</p></div>`;
+    google.script.run.withSuccessHandler(res => {
+      if(res.exito) cargarUsuariosCRUD();
+      else { alert(res.mensaje); cargarUsuariosCRUD(); }
+    }).saveUsuario(o, u, p, n, r, mods);
+  }
+
+  function eliminarUsuarioCRUD(u) {
+    if(!confirm("¿Seguro de eliminar al usuario " + u + "?")) return;
+    document.getElementById("matrix-container").innerHTML = `<div class="text-center py-5 text-muted"><i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i><p>Eliminando...</p></div>`;
+    google.script.run.withSuccessHandler(res => {
+      if(res.exito) cargarUsuariosCRUD();
+      else { alert(res.mensaje); cargarUsuariosCRUD(); }
+    }).deleteUsuario(u);
+  }
+
+  function cargarModuloCursos() {
+    document.getElementById("matrix-container").innerHTML = `<div class="text-center py-5 text-muted"><i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i><p>Cargando cursos...</p></div>`;
+    google.script.run.withSuccessHandler(res => {
+      let html = `<h5 class="fw-bold mb-3">Visibilidad de Cursos</h5><table class="table-matrix" style="max-width:500px;"><thead><tr><th>Curso</th><th class="text-center">Estado</th><th class="text-center">Acción</th></tr></thead><tbody>`;
+      res.lista.forEach(c => {
+        let badge = c.desactivado ? `<span class="badge bg-danger">Oculto</span>` : `<span class="badge bg-success">Visible</span>`;
+        let btnTxt = c.desactivado ? "Mostrar" : "Ocultar";
+        let btnCls = c.desactivado ? "btn-outline-success" : "btn-outline-danger";
+        html += `<tr>
+          <td class="fw-bold">${c.curso}</td>
+          <td class="text-center">${badge}</td>
+          <td class="text-center"><button class="btn btn-sm ${btnCls}" onclick="toggleCursoV('${c.curso}', ${!c.desactivado})">${btnTxt}</button></td>
+        </tr>`;
+      });
+      html += `</tbody></table>`;
+      document.getElementById("matrix-container").innerHTML = html;
+    }).obtenerEstadoCursos();
+  }
+
+  function toggleCursoV(curso, desactivar) {
+    google.script.run.withSuccessHandler(res => {
+      if(res.exito) cargarModuloCursos();
+    }).guardarEstadoCurso(curso, desactivar);
+  }
+
+  function cargarPanelDisenoEncabezado() {
+    document.getElementById("matrix-container").innerHTML = `
+      <div class="card p-4 shadow-sm" style="max-width:600px; margin: 0 auto;">
+        <h5 class="fw-bold mb-3">Diseño del Encabezado</h5>
+        <div class="mb-3">
+          <label class="form-label small fw-bold">Título de la Plataforma</label>
+          <input type="text" id="cfg-titulo" class="form-control form-control-sm">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-bold">Tamaño Fuente (px)</label>
+          <input type="number" id="cfg-font" class="form-control form-control-sm" value="22">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-bold">Texto de ayuda inicial</label>
+          <textarea id="cfg-txt" class="form-control form-control-sm" rows="2"></textarea>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-bold">URL de Logo (opcional)</label>
+          <input type="text" id="cfg-logo" class="form-control form-control-sm" placeholder="https://ejemplo.com/logo.png">
+        </div>
+        <button class="btn btn-primary btn-sm fw-bold w-100" onclick="guardarDisenoEncabezado()">Guardar Diseño</button>
+      </div>
+    `;
+    google.script.run.withSuccessHandler(cfg => {
+      document.getElementById("cfg-titulo").value = cfg.titulo || "";
+      document.getElementById("cfg-font").value = cfg.fontSize || "22";
+      document.getElementById("cfg-txt").value = cfg.textoPlaceholder || "";
+      document.getElementById("cfg-logo").value = cfg.logoBase64 || "";
+    }).obtenerConfigEncabezado();
+  }
+
+  function guardarDisenoEncabezado() {
+    const t = document.getElementById("cfg-titulo").value;
+    const f = document.getElementById("cfg-font").value;
+    const txt = document.getElementById("cfg-txt").value;
+    const l = document.getElementById("cfg-logo").value;
+    google.script.run.withSuccessHandler(res => {
+      if(res.exito) {
+        alert("Diseño guardado");
+        aplicarEstiloCabeceraBase();
+      }
+    }).guardarConfigEncabezado(t, f, l, txt);
+  }
+
+  function aplicarEstiloCabeceraBase() {
+    google.script.run.withSuccessHandler(cfg => {
+      document.getElementById('global-titulo').innerText = cfg.titulo;
+      document.getElementById('global-titulo').style.fontSize = cfg.fontSize + 'px';
+      if(cfg.logoBase64) {
+        document.getElementById('global-logo').src = cfg.logoBase64;
+        document.getElementById('global-logo').style.display = 'block';
+        document.getElementById('global-icon').style.display = 'none';
+      }
+      if(cfg.textoPlaceholder) DB.txtPlaceholder = cfg.textoPlaceholder;
+    }).obtenerConfigEncabezado();
+  }
+
+  function imprimirPdfAlumno(rut, nom) {
+    const c = document.getElementById("cur").value; 
+    const s = document.getElementById("sem").value;
+    document.getElementById("st").innerText = "Generando PDF...";
+    google.script.run.withSuccessHandler(res => {
+      document.getElementById("st").innerText = "En línea";
+      const w = window.open("", "_blank");
+      w.document.write(res.htmlContent); w.document.close();
+      w.focus(); setTimeout(() => { w.print(); }, 1000);
+    }).generarReportePdfUnico(rut, c, s);
+  }
+
+  function exportarPdfCurso() {
+    const c = document.getElementById("cur").value; 
+    const s = document.getElementById("sem").value;
+    document.getElementById("st").innerText = "Generando PDFs...";
+    google.script.run.withSuccessHandler(res => {
+      document.getElementById("st").innerText = "En línea";
+      const w = window.open("", "_blank");
+      w.document.write(res.htmlContent); w.document.close();
+      w.focus(); setTimeout(() => { w.print(); }, 1000);
+    }).generarReportePdfCurso(c, s);
+  }
+  
+  // ==========================================
+  // MÓDULO: GESTIÓN DE ALUMNOS 
+  // ==========================================
+
+  function cargarModuloGestionAlumnos() {
+    const cur = document.getElementById("cur");
+    const cursoActual = cur ? cur.value : "";
+    
+    let html = `
+      <div class="card p-3 shadow-sm mb-4" style="max-width:800px; margin: 0 auto;">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="fw-bold m-0"><i class="fa-solid fa-users-gear me-2"></i>Gestión de Matrícula</h5>
+          <button class="btn btn-success btn-sm fw-bold" onclick="abrirEditorAlumno('', '', '', true)">
+            <i class="fa-solid fa-plus me-1"></i> Nuevo Alumno
+          </button>
+        </div>
+        <div class="row mb-3">
+          <div class="col-md-6">
+            <label class="form-label small fw-bold">Seleccionar Curso</label>
+            <select id="select-curso-gestion" class="form-select form-select-sm" onchange="cargarDatosMatricula(this.value)">
+              ${(typeof DB !== 'undefined' && DB.cursosLocal) ? DB.cursosLocal.map(c => `<option value="${c}">${c}</option>`).join('') : '<option>Cargando...</option>'}
+            </select>
+          </div>
+          <div class="col-md-6 text-end align-self-end">
+              <span id="gestion-status" class="small text-muted fw-bold"></span>
+          </div>
+        </div>
+        <div id="tabla-gestion-container">
+           <div class="text-center py-4 text-muted">
+             <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+             <p>Cargando interfaz...</p>
+           </div>
+        </div>
+      </div>
+    `;
+    
+    const container = document.getElementById("matrix-container");
+    if(container) container.innerHTML = html;
+    
+    if (cursoActual) {
+      document.getElementById("select-curso-gestion").value = cursoActual;
+      cargarDatosMatricula(cursoActual);
+    } else if (typeof DB !== 'undefined' && DB.cursosLocal && DB.cursosLocal.length > 0) {
+      cargarDatosMatricula(DB.cursosLocal[0]);
+    }
+  }
+
+  function cargarDatosMatricula(curso) {
+    document.getElementById("tabla-gestion-container").innerHTML = `
+      <div class="text-center py-4 text-muted">
+        <i class="fa-solid fa-spinner fa-spin fa-2x mb-2 opacity-50"></i>
+        <p>Cargando nómina del curso...</p>
+      </div>`;
+      
+    google.script.run.withSuccessHandler(res => {
+      if (!res.exito) {
+        document.getElementById("tabla-gestion-container").innerHTML = `<div class="alert alert-danger">${res.mensaje}</div>`;
+        return;
+      }
+      if (typeof DB !== 'undefined') DB.alumnosGestion = res.lista;
+      renderTablaGestion(res.lista);
+    }).obtenerAlumnosGestion(curso);
+  }
+
+  function renderTablaGestion(listaAlumnos) {
+     let html = `<table class="table-matrix table table-sm table-hover mt-3" style="font-size: 0.85rem;">
+      <thead class="table-light">
+        <tr>
+          <th width="20%">RUT</th>
+          <th width="45%">Nombre Completo</th>
+          <th width="15%" class="text-center">Estado</th>
+          <th width="20%" class="text-center">Acciones</th>
+        </tr>
+      </thead><tbody>`;
+     
+     if (!listaAlumnos || listaAlumnos.length === 0) {
+         html += `<tr><td colspan="4" class="text-center py-4 fw-bold text-muted">No hay alumnos registrados en este curso.</td></tr>`;
+     } else {
+         listaAlumnos.forEach(al => {
+           let badge = al.activo ? `<span class="badge bg-success">Activo</span>` : `<span class="badge bg-secondary">Inactivo</span>`;
+           let iconAct = al.activo ? `<i class="fa-solid fa-ban"></i>` : `<i class="fa-solid fa-check"></i>`;
+           let btnActClass = al.activo ? `btn-outline-warning` : `btn-outline-success`;
+           let titleAct = al.activo ? `Desactivar alumno` : `Activar alumno`;
+           
+           html += `<tr>
+              <td class="fw-bold align-middle">${al.rut}-${al.dv}</td>
+              <td class="align-middle">${al.nombre}</td>
+              <td class="text-center align-middle">${badge}</td>
+              <td class="text-center align-middle">
+                 <button class="btn btn-sm btn-outline-primary me-1" title="Editar" onclick="abrirEditorAlumno('${al.rut}', '${al.dv}', '${al.nombre}', ${al.activo})"><i class="fa-solid fa-pen"></i></button>
+                 <button class="btn btn-sm ${btnActClass} me-1" title="${titleAct}" onclick="cambiarEstadoAlumno('${al.rut}', ${!al.activo})">${iconAct}</button>
+                 <button class="btn btn-sm btn-outline-danger" title="Eliminar definitivamente" onclick="eliminarAlumno('${al.rut}')"><i class="fa-solid fa-trash"></i></button>
+              </td>
+           </tr>`;
+         });
+     }
+     html += `</tbody></table>`;
+     
+     html += `
+     <div id="editor-alumno-panel" class="card shadow mt-4 d-none border-primary">
+        <div class="card-header bg-primary text-white py-2 fw-bold" id="editor-alumno-title">Editar Alumno</div>
+        <div class="card-body">
+           <input type="hidden" id="edit-rut-old">
+           <div class="row g-2">
+              <div class="col-md-3">
+                 <label class="small fw-bold text-muted">RUT (Sin guion)</label>
+                 <input type="text" id="edit-rut" class="form-control form-control-sm" placeholder="Ej: 21456789">
+              </div>
+              <div class="col-md-2">
+                 <label class="small fw-bold text-muted">DV</label>
+                 <input type="text" id="edit-dv" class="form-control form-control-sm" placeholder="Ej: K" maxlength="1">
+              </div>
+              <div class="col-md-7">
+                 <label class="small fw-bold text-muted">Nombre Completo</label>
+                 <input type="text" id="edit-nombre" class="form-control form-control-sm" placeholder="Apellidos y Nombres">
+              </div>
+              <div class="col-md-4 mt-3">
+                 <div class="form-check form-switch mt-2">
+                    <input class="form-check-input" type="checkbox" id="edit-activo">
+                    <label class="form-check-label small fw-bold">Alumno Activo</label>
+                 </div>
+              </div>
+              <div class="col-md-8 mt-3 text-end">
+                 <button class="btn btn-sm btn-secondary me-2 fw-bold" onclick="document.getElementById('editor-alumno-panel').classList.add('d-none')">Cancelar</button>
+                 <button class="btn btn-sm btn-primary fw-bold" onclick="guardarEdicionAlumno()"><i class="fa-solid fa-floppy-disk me-1"></i> Guardar Cambios</button>
+              </div>
+           </div>
+        </div>
+     </div>`;
+     
+     document.getElementById("tabla-gestion-container").innerHTML = html;
+  }
+
+  function abrirEditorAlumno(rut, dv, nombre, activo) {
+     const panel = document.getElementById("editor-alumno-panel");
+     panel.classList.remove('d-none');
+     document.getElementById("editor-alumno-title").innerText = rut ? "Editar Alumno Existente" : "Registrar Nuevo Alumno";
+     
+     document.getElementById("edit-rut-old").value = rut;
+     document.getElementById("edit-rut").value = rut;
+     document.getElementById("edit-dv").value = dv;
+     document.getElementById("edit-nombre").value = nombre;
+     document.getElementById("edit-activo").checked = activo;
+     
+     panel.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }
+
+  function guardarEdicionAlumno() {
+     const payload = {
+        rutOriginal: document.getElementById("edit-rut-old").value,
+        rutActual: document.getElementById("edit-rut").value.trim(),
+        dvActual: document.getElementById("edit-dv").value.trim().toUpperCase(),
+        nombre: document.getElementById("edit-nombre").value.trim(),
+        activo: document.getElementById("edit-activo").checked,
+        cursoActual: document.getElementById("select-curso-gestion").value
+     };
+     
+     if (!payload.rutActual || !payload.nombre) {
+        alert("⚠️ El RUT y el Nombre del alumno son campos obligatorios.");
+        return;
+     }
+     
+     document.getElementById("gestion-status").innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Guardando alumno...`;
+     
+     google.script.run.withSuccessHandler(res => {
+        const icon = res.exito ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-solid fa-triangle-exclamation"></i>';
+        const color = res.exito ? 'text-success' : 'text-danger';
+        
+        document.getElementById("gestion-status").innerHTML = `<span class="${color}">${icon} ${res.mensaje}</span>`;
+        setTimeout(() => { document.getElementById("gestion-status").innerText = ""; }, 4000);
+        
+        if (res.exito) cargarDatosMatricula(payload.cursoActual);
+     }).guardarAlumnoBackend(payload);
+  }
+
+  function cambiarEstadoAlumno(rut, activar) {
+     const curso = document.getElementById("select-curso-gestion").value;
+     document.getElementById("gestion-status").innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Actualizando estado...`;
+     
+     google.script.run.withSuccessHandler(res => {
+        document.getElementById("gestion-status").innerText = "";
+        if (res.exito) cargarDatosMatricula(curso);
+     }).cambiarEstadoAlumnoBackend(curso, rut, activar);
+  }
+
+  function eliminarAlumno(rut) {
+     if(!confirm("⚠️ ¿Estás absolutamente seguro de eliminar a este alumno?")) return;
+     
+     const curso = document.getElementById("select-curso-gestion").value;
+     document.getElementById("gestion-status").innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Eliminando alumno...`;
+     
+     google.script.run.withSuccessHandler(res => {
+        document.getElementById("gestion-status").innerText = "";
+        if (res.exito) cargarDatosMatricula(curso);
+     }).eliminarAlumnoBackend(curso, rut);
+  }
+</script>

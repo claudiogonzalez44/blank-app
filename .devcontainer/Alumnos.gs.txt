@@ -1,0 +1,281 @@
+function obtenerAlumnosPorCurso(curso) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const hoja = ss.getSheetByName(CONFIG.HOJA_BD);
+    if (!hoja) return { error: true, mensaje: "No se encontró la pestaña '" + CONFIG.HOJA_BD + "' en Google Sheets."
+    };
+    
+    const datos = hoja.getDataRange().getValues();
+    const lista = []; 
+    const buscado = limpiarTexto(curso);
+    for (let i = 1; i < datos.length; i++) {
+      if (datos[i][CONFIG.COL_CURSO] && limpiarTexto(datos[i][CONFIG.COL_CURSO]) === buscado) {
+        if (datos[i][4] !== "Inactivo") { 
+          
+          // Lee el número de orden desde la Columna F (índice 5)
+          let numeroOrden = 9999;
+          if (datos[i][5] !== undefined && datos[i][5] !== "") {
+            numeroOrden = Number(datos[i][5]);
+          }
+
+          lista.push({ 
+            rut: String(datos[i][CONFIG.COL_RUT]).trim(), 
+            nombre: String(datos[i][CONFIG.COL_NOMBRE]).trim(),
+            ordenSheet: numeroOrden
+          });
+        }
+      }
+    }
+    
+    // Verifica si ya se guardó un orden en la columna F
+    const tieneOrdenEnHoja = lista.some(a => a.ordenSheet !== 9999);
+    if (tieneOrdenEnHoja) {
+      lista.sort((a, b) => a.ordenSheet - b.ordenSheet);
+    } else {
+      // MODIFICACIÓN QUIRÚRGICA: Añadido CacheService para mayor velocidad
+      const cacheOrden = CacheService.getScriptCache().get("orden_" + buscado) || PropertiesService.getScriptProperties().getProperty("orden_" + buscado);
+      if (cacheOrden) {
+        try {
+          const rutsOrdenados = JSON.parse(cacheOrden).map(String);
+          lista.sort((a, b) => { 
+            let idxA = rutsOrdenados.indexOf(String(a.rut)); 
+            let idxB = rutsOrdenados.indexOf(String(b.rut)); 
+            return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB); 
+          });
+        } catch(e) { lista.sort((a, b) => a.nombre.localeCompare(b.nombre)); }
+      } else {
+        lista.sort((a, b) => a.nombre.localeCompare(b.nombre));
+      }
+    }
+    
+    // Elimina el atributo 'ordenSheet' para no afectar el frontend
+    lista.forEach(item => delete item.ordenSheet);
+    return { error: false, lista: lista };
+  } catch (e) { 
+    return { error: true, mensaje: e.toString() };
+  }
+}
+
+function guardarOrdenAlumnos(curso, rutsArray) {
+  const lock = LockService.getScriptLock(); // NUEVO: Bloqueo de escritura
+  try {
+    lock.waitLock(10000); // NUEVO
+    verificarPermisosEscrituraBackend(); // NUEVO
+
+    const buscado = limpiarTexto(curso);
+    const arrayLimpio = rutsArray.map(String);
+    PropertiesService.getScriptProperties().setProperty("orden_" + buscado, JSON.stringify(arrayLimpio));
+    CacheService.getScriptCache().put("orden_" + buscado, JSON.stringify(arrayLimpio), 21600); // NUEVO
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const hoja = ss.getSheetByName(CONFIG.HOJA_BD);
+    if (hoja) {
+      const numFilas = hoja.getLastRow();
+      if (numFilas > 1) {
+        const rangoOrden = hoja.getRange(2, 6, numFilas - 1, 1);
+        const valoresOrden = rangoOrden.getValues();
+        const datos = hoja.getRange(2, 1, numFilas - 1, 5).getValues();
+        for (let i = 0; i < datos.length; i++) {
+          if (datos[i][CONFIG.COL_CURSO] && limpiarTexto(datos[i][CONFIG.COL_CURSO]) === buscado) {
+            const rutActual = String(datos[i][CONFIG.COL_RUT]).trim();
+            const idx = arrayLimpio.indexOf(rutActual);
+            if (idx !== -1) {
+              valoresOrden[i][0] = idx + 1;
+            }
+          }
+        }
+        rangoOrden.setValues(valoresOrden);
+      }
+    }
+    return { exito: true };
+  } catch(e) { 
+    return { exito: false, mensaje: e.toString() };
+  } finally {
+    lock.releaseLock(); // NUEVO
+  }
+}
+
+function guardarProfesorJefe(curso, profesor) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const profLimpio = String(profesor || "").trim();
+    const cursoLimpio = String(curso || "").trim();
+    const keyCurso = limpiarTexto(cursoLimpio);
+
+    const props = PropertiesService.getScriptProperties();
+    props.setProperty("prof_" + keyCurso, profLimpio);
+    props.setProperty("profesor_" + keyCurso, profLimpio);
+    props.setProperty("prof_" + cursoLimpio, profLimpio);
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let hoja = ss.getSheetByName("PROFESORES_JEFE");
+    if (!hoja) {
+      hoja = ss.insertSheet("PROFESORES_JEFE");
+      hoja.appendRow(["Curso", "Profesor Jefe"]);
+      hoja.getRange(1, 1, 1, 2).setFontWeight("bold");
+    }
+
+    const datos = hoja.getDataRange().getValues();
+    let encontrado = false;
+    for (let i = 1; i < datos.length; i++) {
+      if (limpiarTexto(datos[i][0]) === keyCurso) {
+        hoja.getRange(i + 1, 2).setValue(profLimpio);
+        encontrado = true;
+        break;
+      }
+    }
+    if (!encontrado) {
+      hoja.appendRow([cursoLimpio, profLimpio]);
+    }
+    return { exito: true, profesor: profLimpio };
+  } catch (e) {
+    return { exito: false, mensaje: e.toString() };
+  } finally { lock.releaseLock(); }
+}
+
+function obtenerProfesorJefe(curso) {
+  try {
+    const cursoLimpio = String(curso || "").trim();
+    const keyCurso = limpiarTexto(cursoLimpio);
+    let profesor = "";
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const hoja = ss.getSheetByName("PROFESORES_JEFE");
+    if (hoja) {
+      const datos = hoja.getDataRange().getValues();
+      for (let i = 1; i < datos.length; i++) {
+        if (limpiarTexto(datos[i][0]) === keyCurso) {
+          profesor = String(datos[i][1]).trim();
+          break;
+        }
+      }
+    }
+
+    if (!profesor) {
+      const props = PropertiesService.getScriptProperties();
+      profesor = props.getProperty("prof_" + keyCurso) || 
+                 props.getProperty("profesor_" + keyCurso) || 
+                 props.getProperty("prof_" + cursoLimpio) || "";
+      if (profesor && hoja) {
+        hoja.appendRow([cursoLimpio, profesor]);
+      }
+    }
+    
+    return { exito: true, profesor: profesor };
+  } catch (e) {
+    return { exito: false, mensaje: e.toString(), profesor: "" };
+  }
+}
+
+function obtenerAlumnosGestion(curso) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(CONFIG.HOJA_BD);
+    if (!sheet) return { lista: [], exito: false, mensaje: "No hay hoja BD" };
+    
+    const data = sheet.getDataRange().getValues();
+    let lista = [];
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][2] && limpiarTexto(data[i][2]) === limpiarTexto(curso)) { 
+        lista.push({
+          rut: String(data[i][0]).trim(),
+          dv: String(data[i][1] || "").trim(),
+          nombre: String(data[i][3] || "").trim(),
+          activo: String(data[i][4]).trim() !== "Inactivo"
+        });
+      }
+    }
+    
+    lista.sort((a, b) => {
+      if (a.activo && !b.activo) return -1;
+      if (!a.activo && b.activo) return 1;
+      return a.nombre.localeCompare(b.nombre);
+    });
+    return { lista: lista, exito: true };
+  } catch (e) { 
+    return { lista: [], exito: false, mensaje: e.toString() };
+  }
+}
+
+function guardarAlumnoBackend(payload) {
+  const lock = LockService.getScriptLock(); // NUEVO
+  try {
+    lock.waitLock(10000); // NUEVO
+    verificarPermisosEscrituraBackend(); // NUEVO
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(CONFIG.HOJA_BD);
+    if (!sheet) return { exito: false, mensaje: "Pestaña de base de datos no encontrada." };
+
+    const data = sheet.getDataRange().getValues();
+    const curso = payload.cursoActual;
+    const nuevoEstado = payload.activo ? "Activo" : "Inactivo";
+    if (payload.rutOriginal) {
+      for (let i = 1; i < data.length; i++) {
+        if (limpiarTexto(data[i][2]) === limpiarTexto(curso) && String(data[i][0]) === String(payload.rutOriginal)) {
+          let filaDestino = i + 1;
+          sheet.getRange(filaDestino, 1).setValue(payload.rutActual); 
+          sheet.getRange(filaDestino, 2).setValue(payload.dvActual);  
+          sheet.getRange(filaDestino, 4).setValue(payload.nombre);    
+          sheet.getRange(filaDestino, 5).setValue(nuevoEstado);       
+          return { exito: true, mensaje: "Actualizado con éxito." };
+        }
+      }
+      return { exito: false, mensaje: "Alumno original no encontrado." };
+    }
+
+    for (let i = 1; i < data.length; i++) {
+      if (limpiarTexto(data[i][2]) === limpiarTexto(curso) && String(data[i][0]) === String(payload.rutActual)) {
+        return { exito: false, mensaje: "El RUT ya se encuentra registrado en este curso."
+        };
+      }
+    }
+
+    sheet.appendRow([payload.rutActual, payload.dvActual, curso, payload.nombre, nuevoEstado]);
+    return { exito: true, mensaje: "Alumno agregado exitosamente a la nómina." };
+  } finally { lock.releaseLock(); } // NUEVO
+}
+
+function cambiarEstadoAlumnoBackend(curso, rut, activar) {
+  const lock = LockService.getScriptLock(); // NUEVO
+  try {
+    lock.waitLock(10000); // NUEVO
+    verificarPermisosEscrituraBackend(); // NUEVO
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(CONFIG.HOJA_BD);
+    if (!sheet) return { exito: false };
+
+    const data = sheet.getDataRange().getValues();
+    const nuevoEstado = activar ? "Activo" : "Inactivo";
+    for (let i = 1; i < data.length; i++) {
+      if (limpiarTexto(data[i][2]) === limpiarTexto(curso) && String(data[i][0]) === String(rut)) {
+        sheet.getRange(i + 1, 5).setValue(nuevoEstado);
+        return { exito: true };
+      }
+    }
+    return { exito: false };
+  } finally { lock.releaseLock(); } // NUEVO
+}
+
+function eliminarAlumnoBackend(curso, rut) {
+  const lock = LockService.getScriptLock(); // NUEVO
+  try {
+    lock.waitLock(10000); // NUEVO
+    verificarPermisosEscrituraBackend(); // NUEVO
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(CONFIG.HOJA_BD);
+    if (!sheet) return { exito: false };
+    const data = sheet.getDataRange().getValues();
+    
+    for (let i = data.length - 1; i >= 1; i--) {
+      if (limpiarTexto(data[i][2]) === limpiarTexto(curso) && String(data[i][0]) === String(rut)) {
+        sheet.deleteRow(i + 1);
+        return { exito: true };
+      }
+    }
+    return { exito: false };
+  } finally { lock.releaseLock(); } // NUEVO
+}

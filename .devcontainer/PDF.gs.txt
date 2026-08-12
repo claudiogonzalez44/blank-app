@@ -1,0 +1,58 @@
+function guardarConfigEncabezado(payload) {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty("cfg_encabezado", JSON.stringify(payload));
+  return { exito: true };
+}
+
+function obtenerConfigEncabezado() {
+  const cfg = PropertiesService.getScriptProperties().getProperty("cfg_encabezado");
+  if (cfg) {
+    const obj = JSON.parse(cfg);
+    if (!obj.textoPlaceholder) obj.textoPlaceholder = "FAVOR PRIMERO SELECCIONAR LA OPCIÓN EN EL MENÚ DE PESTAÑAS A LA IZQUIERDA";
+    return obj;
+  }
+  return {
+    titulo: "Gestor de Notas", subtitulo: "Escuela Atenas",
+    colorTexto: "#1e3c72", colorFondo: "#f8fafc",
+    fontSize: 16, fontFamily: "Segoe UI", logoBase64: "",
+    textoPlaceholder: "FAVOR PRIMERO SELECCIONAR LA OPCIÓN EN EL MENÚ DE PESTAÑAS A LA IZQUIERDA"
+  };
+}
+
+function generarHtmlBoletas(alumnos, curso, semestre, configEncabezado) {
+  if (!alumnos || alumnos.length === 0) return "<h2 style='text-align:center;'>No hay datos disponibles.</h2>";
+  let html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Boletas Oficiales - ${curso}</title><style>@page { size: letter portrait; margin: 1.5cm; } body { font-family: ${configEncabezado.fontFamily || 'Arial'}, sans-serif; color: #1a1a1a; margin: 0; padding: 0; font-size: 11px; } .pagina { position: relative; width: 100%; min-height: 90vh; display: flex; flex-direction: column; } .salto-pagina { page-break-after: always; } .header { display: flex; align-items: center; border-bottom: 2px solid #222; padding-bottom: 12px; margin-bottom: 25px; } .header img { max-height: 60px; margin-right: 20px; } .header h1 { font-size: 16px; text-transform: uppercase; margin: 0 0 5px 0; letter-spacing: 0.5px; } .header p { font-size: 12px; margin: 0; color: #555; } .info-alumno { margin-bottom: 25px; font-size: 13px; background: #f9f9f9; padding: 10px; border: 1px solid #ddd; } .info-alumno span { display: inline-block; margin-right: 25px; } table { width: 100%; border-collapse: collapse; margin-bottom: 20px; table-layout: fixed; } th, td { border: 1px solid #444; padding: 7px; text-align: center; vertical-align: middle; } th { background-color: ${configEncabezado.colorFondo || '#e6e6e6'} !important; -webkit-print-color-adjust: exact; font-weight: bold; font-size: 10px; text-transform: uppercase; } .text-left { text-align: left; } .promedio-general { text-align: right; font-size: 13px; font-weight: bold; margin-top: 15px; } .promedio-general-valor { font-size: 18px; background-color: #f1f1f1; padding: 5px 15px; border-radius: 4px; margin-left: 10px; } .firma-wrapper { margin-top: auto; padding-top: 60px; display: flex; justify-content: center; } .firma-caja { text-align: center; width: 250px; } .linea-firma { border-top: 1px solid #000; margin-bottom: 5px; } .firma-texto { font-size: 12px; text-transform: uppercase; margin: 0; font-weight: bold; } .firma-subtexto { font-size: 11px; color: #666; margin-top: 2px; }</style></head><body>`;
+  alumnos.forEach((al, index) => {
+    const notasAlumno = obtenerNotasExistentes(al.rut, semestre); 
+    const clasePagina = (index === alumnos.length - 1) ? "pagina" : "pagina salto-pagina";
+    html += `<div class="${clasePagina}"><div class="header">${configEncabezado.logoBase64 ? `<img src="${configEncabezado.logoBase64}">` : ''}<div><h1>${configEncabezado.titulo || "REGISTRO DE NOTAS INSTITUCIONAL"}</h1><p>${configEncabezado.subtitulo || "Documento Oficial de Calificaciones"}</p></div></div><div class="info-alumno"><span><strong>RUT:</strong> ${al.rut}${al.dv ? '-' + al.dv : ''}</span><span><strong>Estudiante:</strong> ${al.nombre}</span><span><strong>Curso:</strong> ${curso}</span><span><strong>Período:</strong> ${semestre}</span></div><table><thead><tr><th style="width: 28%;" class="text-left">Asignatura</th><th style="width: 32%;">Calificaciones de Proceso (60%)</th><th style="width: 8%;">Prom. P</th><th style="width: 20%;">Pruebas Sumativas (40%)</th><th style="width: 8%;">Prom. S</th><th style="width: 4%;">Final</th></tr></thead><tbody>`;
+    let sumaGeneral = 0; let asigConFinal = 0;
+    CONFIG.ASIGNATURAS.forEach(asig => {
+      const n = notasAlumno[asig] || { procesos: Array(7).fill(""), sumativas: Array(7).fill(""), promP_c: "", promS_c: "", final_c: "" };
+      const purificar = (arr) => arr.map(nota => (nota && nota.toString().trim() !== "") ? nota : "-").join(" &nbsp;&nbsp; ");
+      const strProcesos = purificar(n.procesos); const strSumativas = purificar(n.sumativas);
+      const strPromP = (n.promP_c && n.promP_c !== "") ? n.promP_c : "-"; const strPromS = (n.promS_c && n.promS_c !== "") ? n.promS_c : "-"; const strFinal = (n.final_c && n.final_c !== "") ? n.final_c : "-";
+      if (strFinal !== "-") { let valFinal = parseFloat(strFinal.replace(',', '.')); if (!isNaN(valFinal) && valFinal > 0) { sumaGeneral += valFinal; asigConFinal++; } }
+      html += `<tr><td class="text-left" style="font-weight: 600;">${asig}</td><td style="letter-spacing: 1px;">${strProcesos}</td><td style="font-weight: bold; background-color: #f7f7f7 !important; -webkit-print-color-adjust: exact;">${strPromP}</td><td style="letter-spacing: 1px;">${strSumativas}</td><td style="font-weight: bold; background-color: #f7f7f7 !important; -webkit-print-color-adjust: exact;">${strPromS}</td><td style="font-weight: 900;">${strFinal}</td></tr>`;
+    });
+    let promGeneralFormateado = "S/N";
+    if (asigConFinal > 0) { promGeneralFormateado = (sumaGeneral / asigConFinal).toFixed(1).replace('.', ','); }
+    html += `</tbody></table><div class="promedio-general">PROMEDIO GENERAL DEL SEMESTRE: <span class="promedio-general-valor">${promGeneralFormateado}</span></div><div class="firma-wrapper"><div class="firma-caja"><div class="linea-firma"></div><p class="firma-texto">Firma Profesor(a) Jefe</p><p class="firma-subtexto">Documento emitido por plataforma escolar</p></div></div></div>`;
+  });
+  html += `</body></html>`; return html;
+}
+
+function generarReportePdfMasivo(curso, semestre) {
+  const configEncabezado = obtenerConfigEncabezado();
+  const resAlumnos = obtenerAlumnosPorCurso(curso);
+  return { htmlContent: generarHtmlBoletas(resAlumnos.lista, curso, semestre, configEncabezado) };
+}
+
+function generarReportePdfUnico(rut, curso, semestre) {
+  const configEncabezado = obtenerConfigEncabezado();
+  const resAlumnos = obtenerAlumnosPorCurso(curso);
+  const alumno = resAlumnos.lista.find(a => String(a.rut) === String(rut));
+  if (!alumno) return { htmlContent: "<h2>Alumno no encontrado</h2>" };
+  return { htmlContent: generarHtmlBoletas([alumno], curso, semestre, configEncabezado) };
+}
+

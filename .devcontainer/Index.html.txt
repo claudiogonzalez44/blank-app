@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Escuela Atenas 2026</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
+  <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+  
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+  
+  <?!= include('Estilos'); ?>
+</head>
+<body>
+
+<div id="login-overlay">
+  <div class="login-box">
+    <h3 class="text-center mb-4" style="color:var(--brand); font-weight: 800;">
+      <i class="fa-solid fa-school me-2"></i>Escuela Atenas
+    </h3>
+    <p class="text-muted text-center mb-4" style="font-size: 0.85rem;">
+      Ingrese sus credenciales de profesor.
+    </p>
+    <input type="text" id="login-user" class="form-control mb-3" placeholder="Usuario" autocomplete="off">
+    <input type="password" id="login-pass" class="form-control mb-3" placeholder="Contraseña">
+    <button id="btn-do-login" class="btn-save w-100 mb-3" onclick="doLogin()">Iniciar Sesión</button>
+    <div id="login-err" class="alert alert-danger p-2 text-center d-none" style="font-size: 0.8rem; font-weight:bold;"></div>
+  </div>
+</div>
+
+<nav class="nav-top sticky-top d-flex justify-content-between align-items-center">
+  <a href="#" class="nav-brand" onclick="clearStorageAndReload()">
+    <img id="global-logo" src="" style="height:35px; border-radius:4px; display:none;" class="me-2 bg-white p-1">
+    <i id="global-icon" class="fa-solid fa-school me-2"></i>
+    <span id="global-titulo">Gestor de Notas Escuela Atenas 2026</span>
+  </a>
+  <div class="d-flex align-items-center gap-3">
+    <span id="st" class="badge bg-light text-dark opacity-75">Cargando...</span>
+    <span id="logged-user-label" class="text-white fw-bold ms-2 me-2" style="font-size: 0.85rem;">
+      <i class="fa-solid fa-user me-1"></i>...
+    </span>
+    <button id="btn-lock" class="btn-lock shadow-sm" onclick="toggleBloqueoSemestre()">
+      <i class="fa-solid fa-lock-open text-success"></i> 
+      <span id="txt-lock" class="ms-1 text-success">ABIERTO</span>
+    </button>
+    <button id="btn-pdf-curso" class="btn-save shadow-sm py-2 px-3" style="background-color: #b91c1c;" onclick="exportarPdfCurso()">
+      <i class="fa-solid fa-file-pdf me-2"></i>PDF CURSO
+    </button>
+    <button id="btn-save-main" class="btn-save shadow-sm" onclick="save()">
+      <i class="fa-solid fa-floppy-disk me-2"></i>GUARDAR NOTAS
+    </button>
+    <button class="btn btn-dark btn-sm shadow-sm border border-secondary" onclick="doLogout()">
+      <i class="fa-solid fa-right-from-bracket"></i> Salir
+    </button>
+  </div>
+</nav>
+
+<div class="container-fluid">
+  <div class="row">
+    <div class="col-md-2 sidebar">
+      <div class="mode-nav">
+        <button id="m-asi" class="mode-btn" onclick="switchMode('asignatura')">
+          <i class="fa-solid fa-book me-1"></i>Asignaturas
+        </button>
+        <button id="m-alu" class="mode-btn active" onclick="switchMode('alumno')">
+          <i class="fa-solid fa-user me-1"></i>Alumno/a
+        </button>
+        <button id="m-con" class="mode-btn mt-2" onclick="switchMode('consolidado')">
+          <i class="fa-solid fa-table me-1"></i>Consolidado
+        </button>
+        <button id="m-ran" class="mode-btn mt-2" onclick="switchMode('ranking')">
+          <i class="fa-solid fa-trophy me-1"></i>Lugar
+        </button>
+        <button id="m-est" class="mode-btn mt-2" onclick="switchMode('estadisticas')">
+          <i class="fa-solid fa-chart-column me-1"></i>Rendimiento
+        </button>
+        <button id="m-usr" class="mode-btn mt-2" onclick="switchMode('usuarios')">
+          <i class="fa-solid fa-users-cog me-1"></i>Gestión
+        </button>
+        <button id="m-dis" class="mode-btn mt-2" onclick="switchMode('diseno')">
+          <i class="fa-solid fa-palette me-1"></i>Diseño
+        </button>
+        <button id="m-cur" class="mode-btn mt-2 w-100" style="border-radius:6px;" onclick="switchMode('cursos')">
+          <i class="fa-solid fa-eye-slash me-1"></i>Cursos
+        </button>
+        <button id="m-gal" class="mode-btn mt-2 w-100" style="border-radius:6px; background-color: #e2e8f0; color: #1e293b;" onclick="switchMode('gestionAlumnos')">
+          <i class="fa-solid fa-user-graduate me-1"></i>Gestión Alumnos
+        </button>
+      </div>
+
+      <div id="side-filters">
+        <label class="label-min">Filtros Generales</label>
+        <select id="cur" class="form-select form-select-sm mb-2" onchange="loadSt(true)"></select>
+        <select id="sem" class="form-select form-select-sm mb-3" onchange="changeSemestre()"></select>
+        
+        <div class="prof-box" style="background:#f8fafc; padding:10px; border-radius:6px; border:1px dashed #cbd5e1; margin-bottom:15px;">
+          <label class="label-min text-primary">
+            <i class="fa-solid fa-chalkboard-user me-1"></i>Profesor Jefe
+          </label>
+          <div class="d-flex gap-1 mt-1">
+            <input type="text" id="prof-jefe-input" class="form-control form-control-sm" placeholder="Nombre">
+            <button class="btn btn-sm btn-primary px-2" onclick="actualizarProfesorJefe()">
+              <i class="fa-solid fa-check"></i>
+            </button>
+          </div>
+        </div>
+        
+        <div id="panel-lista-alumnos">
+          <label class="label-min d-flex justify-content-between">
+            Nómina Estudiantes <span id="count" class="badge bg-secondary">0</span>
+          </label>
+          <div id="list" class="mt-2"></div>
+        </div>
+        
+        <div id="panel-lista-asignaturas" class="d-none">
+          <label class="label-min">Seleccione Asignatura</label>
+          <div id="list-asig" class="mt-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-10 main-panel">
+      <div id="headerAl" class="mb-3 d-none d-flex justify-content-between align-items-center bg-white p-3 rounded border">
+        <div>
+          <h4 class="mb-0 fw-bold text-dark d-flex align-items-center">
+            <span id="nAl"></span>
+            <span id="promedio-general-badge" class="badge bg-secondary ms-3 fs-6 d-none">Promedio: -</span>
+          </h4>
+          <small class="text-muted" id="subAl"></small>
+        </div>
+        <div id="wrapper-pdf-btn"></div>
+      </div>
+      
+      <div id="matrix-container" class="table-responsive">
+        <div class="text-center py-5 text-muted">
+          <i class="fa-solid fa-mouse-pointer fa-3x mb-3 opacity-25"></i>
+          <p class="fw-bold" id="placeholder-text-element">FAVOR PRIMERO SELECCIONAR LA OPCIÓN EN EL MENÚ DE PESTAÑAS A LA IZQUIERDA</p>
+        </div>
+      </div>
+      
+    </div>
+  </div>
+</div>
+
+<div id="nota-toast" style="display: none; position: fixed; bottom: 20px; right: 20px; background-color: #b91c1c; color: white; padding: 12px 20px; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 9999; font-weight: 600; font-size: 0.85rem; align-items: center; gap: 10px;">
+  <i class="fa-solid fa-triangle-exclamation"></i>
+  <span>Las notas deben estar entre 2,0 y 7,0</span>
+</div>
+
+<?!= include('Logica'); ?>
+</body>
+</html>

@@ -1,0 +1,204 @@
+/**
+ * Genera el HTML para el reporte PDF con diseño moderno y registro completo de notas.
+ * REGLA DE ORO: No inventa texto, incluye el 100% de las notas (Procesos, Sumativas 40% y Promedios).
+ */
+function construirCuerpoHtmlPdf(rut, curso, semestre) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // 1. Obtener Profesor Jefe (si la función existe)
+  let profesorJefe = "__________________________";
+  if (typeof obtenerProfesorJefe === "function") {
+    const datosProfesor = obtenerProfesorJefe(curso);
+    if (datosProfesor && datosProfesor.exito && datosProfesor.profesor) {
+      profesorJefe = datosProfesor.profesor;
+    }
+  }
+
+  // 2. Obtener Nombre del Alumno
+  let nombreAlumno = "Estudiante";
+  const hojaBd = ss.getSheetByName(CONFIG.HOJA_BD);
+  if (hojaBd) {
+    const finder = hojaBd.createTextFinder(rut).matchEntireCell(true).findNext();
+    if (finder) {
+      nombreAlumno = hojaBd.getRange(finder.getRow(), 4).getValue();
+    }
+  }
+
+  // 3. Obtener el registro completo de notas (Procesos, Sumativas, Promedios)
+  const notas = obtenerNotasExistentes(rut, semestre);
+  
+  // Estilos CSS Modernos con Azul #1e3c72 y cuadros encapsulados
+  const estilos = `
+    <style>
+      body { font-family: 'Helvetica', Arial, sans-serif; color: #1e293b; margin: 0; padding: 0; }
+      .container { padding: 20px; border: 1px solid #cbd5e1; border-radius: 8px; }
+      .header { text-align: center; border-bottom: 3px solid #1e3c72; padding-bottom: 10px; margin-bottom: 15px; }
+      .escuela-nombre { font-size: 24px; font-weight: bold; color: #1e3c72; margin: 0; letter-spacing: 0.5px; }
+      .reporte-titulo { font-size: 15px; color: #475569; margin: 4px 0 0 0; text-transform: uppercase; font-weight: 600; letter-spacing: 1px; }
+      .info-box { display: flex; justify-content: space-between; margin-bottom: 15px; font-size: 12px; background: #f8fafc; padding: 10px 15px; border-radius: 6px; border: 1px solid #e2e8f0; }
+      
+      table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+      th { background-color: #1e3c72; color: white; padding: 8px 4px; font-size: 10px; text-align: center; text-transform: uppercase; letter-spacing: 0.5px; }
+      th.th-left { text-align: left; padding-left: 8px; }
+      td { padding: 6px 4px; border-bottom: 1px solid #f1f5f9; font-size: 11px; text-align: center; vertical-align: middle; }
+      td.td-left { text-align: left; padding-left: 8px; font-weight: 600; color: #0f172a; }
+      
+      /* Encapsulamiento de Notas en Cuadros Pequeños */
+      .nota-box { 
+        display: inline-block; 
+        padding: 2px 4px; 
+        margin: 1px; 
+        border-radius: 4px; 
+        font-weight: bold; 
+        font-size: 10px;
+        min-width: 20px;
+        text-align: center;
+      }
+      .nota-roja { color: #dc2626; border: 1px solid #fecaca; background-color: #fef2f2; }
+      .nota-azul { color: #1e3c72; border: 1px solid #bfdbfe; background-color: #eff6ff; }
+      .nota-prom { font-size: 11px; padding: 3px 6px; min-width: 24px; }
+      .nota-final { font-size: 12px; padding: 3px 7px; font-weight: 800; }
+      
+      .footer { margin-top: 40px; display: flex; justify-content: center; text-align: center; }
+      .firma-container { width: 240px; margin-top: 20px; }
+      .firma-linea { border-top: 1px solid #334155; margin-bottom: 6px; }
+      .firma-nombre { font-weight: bold; font-size: 12px; color: #1e3c72; }
+      .firma-cargo { font-size: 10px; color: #64748b; }
+    </style>
+  `;
+
+  let tablaRows = "";
+  CONFIG.ASIGNATURAS.forEach(asig => {
+    const n = notas[asig];
+    
+    // 1. Mostrar TODOS los Procesos sin omitir ninguno
+    let procesosHtml = "";
+    if (n && n.procesos) {
+      n.procesos.forEach(np => {
+        if (np !== "" && np !== null && np !== undefined) {
+          const val = parseFloat(String(np).replace(',', '.'));
+          const cl = (!isNaN(val) && val < 4.0) ? "nota-roja" : "nota-azul";
+          procesosHtml += `<span class="nota-box ${cl}">${np}</span>`;
+        }
+      });
+    }
+    if (!procesosHtml) procesosHtml = "<span style='color:#cbd5e1;'>-</span>";
+
+    // 2. Promedio Proceso
+    let promPHtml = "-";
+    if (n && n.promP_c) {
+      const valP = parseFloat(String(n.promP_c).replace(',', '.'));
+      const clP = (!isNaN(valP) && valP < 4.0) ? "nota-roja" : "nota-azul";
+      promPHtml = `<span class="nota-box nota-prom ${clP}">${n.promP_c}</span>`;
+    }
+
+    // 3. Mostrar TODAS las Sumativas (40%) sin omitir ninguna
+    let sumativasHtml = "";
+    if (n && n.sumativas) {
+      n.sumativas.forEach(ns => {
+        if (ns !== "" && ns !== null && ns !== undefined) {
+          const val = parseFloat(String(ns).replace(',', '.'));
+          const cl = (!isNaN(val) && val < 4.0) ? "nota-roja" : "nota-azul";
+          sumativasHtml += `<span class="nota-box ${cl}">${ns}</span>`;
+        }
+      });
+    }
+    if (!sumativasHtml) sumativasHtml = "<span style='color:#cbd5e1;'>-</span>";
+
+    // 4. Promedio Sumativa
+    let promSHtml = "-";
+    if (n && n.promS_c) {
+      const valS = parseFloat(String(n.promS_c).replace(',', '.'));
+      const clS = (!isNaN(valS) && valS < 4.0) ? "nota-roja" : "nota-azul";
+      promSHtml = `<span class="nota-box nota-prom ${clS}">${n.promS_c}</span>`;
+    }
+
+    // 5. Promedio Final
+    let finalHtml = "-";
+    if (n && n.final_c) {
+      const valF = parseFloat(String(n.final_c).replace(',', '.'));
+      const clF = (!isNaN(valF) && valF < 4.0) ? "nota-roja" : "nota-azul";
+      finalHtml = `<span class="nota-box nota-final ${clF}">${n.final_c}</span>`;
+    }
+
+    tablaRows += `
+      <tr>
+        <td class="td-left">${asig}</td>
+        <td>${procesosHtml}</td>
+        <td>${promPHtml}</td>
+        <td>${sumativasHtml}</td>
+        <td>${promSHtml}</td>
+        <td>${finalHtml}</td>
+      </tr>
+    `;
+  });
+
+  return `
+    <html>
+      <head>${estilos}</head>
+      <body>
+        <div class="container">
+          <div class="header">
+            <p class="escuela-nombre">ESCUELA ATENAS</p>
+            <p class="reporte-titulo">INFORME DE RENDIMIENTO ESCOLAR 2026</p>
+          </div>
+          
+          <div class="info-box">
+            <div>
+              <strong>ESTUDIANTE:</strong> ${nombreAlumno}<br>
+              <strong>RUT:</strong> ${rut}
+            </div>
+            <div style="text-align:right;">
+              <strong>CURSO:</strong> ${curso}<br>
+              <strong>PERIODO:</strong> ${semestre}
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th class="th-left" width="20%">Asignatura</th>
+                <th width="28%">Notas Proceso</th>
+                <th width="9%">Prom. P</th>
+                <th width="28%">Sumativas (40%)</th>
+                <th width="9%">Prom. S</th>
+                <th width="10%">Prom. Final</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tablaRows}
+            </tbody>
+          </table>
+
+          <div class="footer">
+            <div class="firma-container">
+              <div class="firma-linea"></div>
+              <div class="firma-nombre">${profesorJefe}</div>
+              <div class="firma-cargo">Profesor Jefe</div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>
+  `;
+}
+
+function generarReportePdfUnico(rut, curso, semestre) {
+  const html = construirCuerpoHtmlPdf(rut, curso, semestre);
+  return { htmlContent: html };
+}
+
+function generarReportePdfCurso(curso, semestre) {
+  const alumnosReq = obtenerAlumnosPorCurso(curso);
+  if (alumnosReq.error) return { htmlContent: "Error al obtener alumnos" };
+  
+  let htmlFull = "";
+  alumnosReq.lista.forEach((al, index) => {
+    htmlFull += construirCuerpoHtmlPdf(al.rut, curso, semestre);
+    if (index < alumnosReq.lista.length - 1) {
+      htmlFull += '<div style="page-break-after: always;"></div>';
+    }
+  });
+  
+  return { htmlContent: htmlFull };
+}
