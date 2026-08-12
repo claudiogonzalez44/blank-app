@@ -1,0 +1,23 @@
+const CONFIG = {
+  HOJA_BD: "BD", 
+  HOJA_REGISTRO: "REGISTRO_NOTAS",
+  COL_RUT: 0,    
+  COL_CURSO: 2,  
+  COL_NOMBRE: 3, 
+  ASIGNATURAS: [
+    "Lenguaje y Comunicación", 
+    "Matemática", 
+    "Ciencias Naturales", 
+    "Historia, Geografía y Cs.Sociales", 
+    "Música", 
+    "Tecnología", 
+    "Artes Visuales", 
+    "Taller de Inglés", 
+    "Educación Física y Salud"
+  ],
+  CURSOS: [
+    "Pre Kínder", "Kínder", "1° Básico", "2° Básico", "3° Básico", 
+    "4° Básico", "5° Básico", "6° Básico", "7° Básico", "8° Básico"
+  ],
+  SEMESTRES: ["Primer semestre", "Segundo semestre"]
+};

@@ -1,0 +1,97 @@
+/**
+ * REGLA DE ORO: Función nueva e independiente.
+ * No modifica ni elimina ninguna función previa.
+ * Permite al Administrador bloquear el 1er Semestre y habilitar el 2do Semestre.
+ */
+
+/**
+ * Auxiliar interno para verificar si un usuario es Administrador en la BD.
+ */
+function _esAdminValido(usuario) {
+  try {
+    if (!usuario) return false;
+    const props = PropertiesService.getScriptProperties();
+    const usersStr = props.getProperty("SYS_USERS");
+    if (!usersStr) return false;
+    
+    const users = JSON.parse(usersStr);
+    const uInput = String(usuario).trim().toLowerCase();
+    const userKey = Object.keys(users).find(k => k.toLowerCase() === uInput);
+    
+    if (!userKey) return false;
+    
+    const userObj = users[userKey];
+    const rol = (userObj && userObj.rol) ? userObj.rol : (userKey === "admin" ? "admin" : "profesor");
+    
+    return rol === "admin";
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Bloquea el 1er Semestre y habilita el 2do Semestre.
+ * SOLO EJECUTABLE SI EL USUARIO TIENE ROL ADMINISTRADOR.
+ * * @param {string} usuarioActual - Nombre de usuario de la sesión activa.
+ */
+function bloquearPrimerHabilitarSegundoAdmin(usuarioActual) {
+  try {
+    // 1. Verificación estricta de seguridad en Backend
+    if (!_esAdminValido(usuarioActual)) {
+      return { 
+        exito: false, 
+        mensaje: "Acceso denegado: Solo el Administrador general puede cambiar o bloquear el estado de los semestres." 
+      };
+    }
+
+    const props = PropertiesService.getScriptProperties();
+    
+    // 2. Bloquear 1er Semestre (Soporta múltiples nomenclaturas comunes)
+    props.setProperty("bloqueo_1ER SEMESTRE", "true");
+    props.setProperty("bloqueo_1° SEMESTRE", "true");
+    props.setProperty("bloqueo_1ER_SEMESTRE", "true");
+
+    // 3. Habilitar/Desbloquear 2do Semestre
+    props.setProperty("bloqueo_2DO SEMESTRE", "false");
+    props.setProperty("bloqueo_2° SEMESTRE", "false");
+    props.setProperty("bloqueo_2DO_SEMESTRE", "false");
+
+    return { 
+      exito: true, 
+      mensaje: "1er Semestre bloqueado con éxito. 2do Semestre habilitado para el ingreso de notas." 
+    };
+  } catch (e) {
+    return { exito: false, mensaje: "Error al procesar el cambio de semestre: " + e.toString() };
+  }
+}
+
+/**
+ * Permite al Administrador conmutar (bloquear/desbloquear) un semestre específico.
+ * * @param {string} usuarioActual - Nombre de usuario de la sesión activa.
+ * @param {string} semestre - Nombre del semestre (ej: '1ER SEMESTRE', '2DO SEMESTRE').
+ */
+function toggleBloqueoAdmin(usuarioActual, semestre) {
+  try {
+    if (!_esAdminValido(usuarioActual)) {
+      return { 
+        exito: false, 
+        mensaje: "Acceso denegado: Solo el Administrador puede realizar esta acción." 
+      };
+    }
+
+    const props = PropertiesService.getScriptProperties();
+    const key = "bloqueo_" + String(semestre).trim();
+    const bloqActual = props.getProperty(key);
+    const nuevoEstado = (bloqActual === "true") ? "false" : "true";
+    
+    props.setProperty(key, nuevoEstado);
+
+    return { 
+      exito: true, 
+      bloqueado: (nuevoEstado === "true"),
+      mensaje: "Semestre " + semestre + (nuevoEstado === "true" ? " bloqueado." : " desbloqueado.")
+    };
+  } catch (e) {
+    return { exito: false, mensaje: e.toString() };
+  }
+}
